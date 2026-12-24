@@ -23,12 +23,17 @@ export function Whiteboard() {
   const [toast, setToast] = useState("");
   const [menu, setMenu] = useState(false);
   const socketRef = useRef<Socket | null>(null);
+  const frameRef = useRef<number | null>(null);
   const baseline = useRef<Shape[]>([]);
   const [connected, setConnected] = useState(false);
   const connectedRef = useRef(false);
   const [roomId, setRoomId] = useState("");
   const showToast = (message: string) => { setToast(message); window.setTimeout(() => setToast(""), 1800); };
   const refresh = () => setVersion(v => v + 1);
+  const scheduleRefresh = () => {
+    if (frameRef.current !== null) return;
+    frameRef.current = requestAnimationFrame(() => { frameRef.current = null; refresh(); });
+  };
 
   const save = useCallback(() => {
     const before = new Map(baseline.current.map(s => [s.id, s]));
@@ -72,7 +77,10 @@ export function Whiteboard() {
     socket.on('disconnect', () => { connectedRef.current = false; setConnected(false); });
     socket.on('board', (shapes: Shape[]) => { shapesRef.current = shapes; baseline.current = structuredClone(shapes); refresh(); });
     const resize = () => render(); window.addEventListener("resize", resize);
-    return () => { socket.disconnect(); socketRef.current = null; window.removeEventListener("resize", resize); };
+    const canvas = canvasRef.current!;
+    const wheel = (e: WheelEvent) => { e.preventDefault(); const old = viewport.current.zoom; const next = Math.min(3, Math.max(.25, old * Math.exp(-e.deltaY * .001))); const rect = canvas.getBoundingClientRect(); const px = e.clientX - rect.left, py = e.clientY - rect.top; viewport.current.x = px - (px - viewport.current.x) * (next / old); viewport.current.y = py - (py - viewport.current.y) * (next / old); viewport.current.zoom = next; scheduleRefresh(); };
+    canvas.addEventListener("wheel", wheel, { passive: false });
+    return () => { socket.disconnect(); socketRef.current = null; window.removeEventListener("resize", resize); canvas.removeEventListener("wheel", wheel); if (frameRef.current !== null) { cancelAnimationFrame(frameRef.current); frameRef.current = null; } };
   }, [render]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => { const meta = e.ctrlKey || e.metaKey; if (meta && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); } if (meta && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); } if (e.key === "v") choose("select"); if (e.key === "r") choose("rectangle"); if (e.key === "o") choose("ellipse"); if (e.key === "p") choose("pen"); if (e.key === "h") choose("pan"); if (e.key === "Escape") { drawing.current.shape = undefined; refresh(); } };
@@ -80,16 +88,15 @@ export function Whiteboard() {
   });
   const choose = (next: Tool) => { toolRef.current = next; setTool(next); };
   const down = (e: React.PointerEvent<HTMLCanvasElement>) => { if (!connectedRef.current) return; e.currentTarget.setPointerCapture(e.pointerId); const p = point(e); const pan = toolRef.current === "pan" || e.button === 1 || e.shiftKey; drawing.current = { start: p, panning: pan, panStart: { x: e.clientX - viewport.current.x, y: e.clientY - viewport.current.y } }; if (!pan && toolRef.current !== "select") { snapshot(); const type = toolRef.current as Shape["type"]; drawing.current.shape = { id: crypto.randomUUID(), type, color: colorRef.current, x: p.x, y: p.y, w: 0, h: 0, points: type === "pen" ? [p] : undefined }; } };
-  const move = (e: React.PointerEvent<HTMLCanvasElement>) => { const state = drawing.current; if (state.panning) { viewport.current.x = e.clientX - state.panStart.x; viewport.current.y = e.clientY - state.panStart.y; refresh(); return; } const shape = state.shape; if (!shape) return; const p = point(e); if (shape.type === "pen") shape.points!.push(p); else { shape.w = p.x - state.start.x; shape.h = p.y - state.start.y; } refresh(); };
+  const move = (e: React.PointerEvent<HTMLCanvasElement>) => { const state = drawing.current; if (state.panning) { viewport.current.x = e.clientX - state.panStart.x; viewport.current.y = e.clientY - state.panStart.y; scheduleRefresh(); return; } const shape = state.shape; if (!shape) return; const p = point(e); if (shape.type === "pen") shape.points!.push(p); else { shape.w = p.x - state.start.x; shape.h = p.y - state.start.y; } scheduleRefresh(); };
   const up = () => { const shape = drawing.current.shape; if (shape && (shape.type !== "pen" || shape.points!.length > 1)) { shapesRef.current.push(shape); save(); } else if (shape) historyRef.current.pop(); drawing.current.shape = undefined; drawing.current.panning = false; refresh(); };
-  const zoom = (e: React.WheelEvent<HTMLCanvasElement>) => { e.preventDefault(); const old = viewport.current.zoom; const next = Math.min(3, Math.max(.25, old * (e.deltaY > 0 ? .9 : 1.1))); const rect = e.currentTarget.getBoundingClientRect(); const px = e.clientX - rect.left, py = e.clientY - rect.top; viewport.current.x = px - (px - viewport.current.x) * (next / old); viewport.current.y = py - (py - viewport.current.y) * (next / old); viewport.current.zoom = next; refresh(); };
   const clear = () => { if (!shapesRef.current.length || !confirm("Clear every shape from this board?")) return; snapshot(); shapesRef.current = []; save(); refresh(); showToast("Board cleared"); };
   const resetView = () => { viewport.current = { x: 0, y: 0, zoom: 1 }; refresh(); };
   const exportPng = () => { const c = canvasRef.current!; const a = document.createElement("a"); a.download = "sync-board.png"; a.href = c.toDataURL("image/png"); a.click(); setMenu(false); showToast("PNG exported"); };
   const exportJson = () => { const a = document.createElement("a"); a.download = "sync-board.json"; a.href = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, shapes: shapesRef.current }, null, 2)], { type: "application/json" })); a.click(); URL.revokeObjectURL(a.href); setMenu(false); showToast("Board data exported"); };
   const share = async () => { await navigator.clipboard.writeText(location.href); showToast("Room link copied — anyone with it can edit"); };
   return <section className="board">
-    <canvas ref={canvasRef} className="canvas" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onWheel={zoom} />
+    <canvas ref={canvasRef} className="canvas" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />
     <header className="topbar"><div className="brand"><span className="mark">✦</span> Sync-Board <span className="room">Room {roomId.slice(0, 8)}</span></div><div className="actions"><button className="icon-btn" title="Undo (Ctrl+Z)" disabled={!connected || !historyRef.current.length} onClick={undo}>↶</button><button className="icon-btn" title="Redo (Ctrl+Shift+Z)" disabled={!connected || !redoRef.current.length} onClick={redo}>↷</button><button className="icon-btn" title="Export options" onClick={() => setMenu(!menu)}>⇩</button><button className="icon-btn share" onClick={share}>Share</button></div></header>
     {menu && <div className="menu"><button onClick={exportPng}>Export as PNG</button><button onClick={exportJson}>Export board data</button><button onClick={clear}>Clear board</button></div>}
     <nav className="toolbar">{(["rectangle", "ellipse", "pen", "pan"] as Tool[]).map(item => <button key={item} className={`icon-btn ${tool === item ? "active" : ""}`} title={toolInfo[item][1]} onClick={() => choose(item)}>{toolInfo[item][0]}</button>)}<span className="divider"/><input title="Stroke color" type="color" value={color} onChange={e => { colorRef.current = e.target.value; setColor(e.target.value); }} /><button className="icon-btn" title="Reset view" onClick={resetView}>⌾</button></nav>

@@ -34,7 +34,7 @@ async function main() {
     socket.on('change', async (change, ack) => {
       const id = socket.data.room;
       if (!validRoom(id) || typeof ack !== 'function' || !change || !Array.isArray(change.add) || !Array.isArray(change.remove) || change.add.length > 100 || change.remove.length > 1000) return;
-      if (change.add.some(s => !s || typeof s.id !== 'string' || !['pen','rectangle','ellipse'].includes(s.type)) || change.remove.some(x => typeof x !== 'string')) return;
+      if (change.add.some(s => !s || typeof s.id !== 'string' || !['pen','rectangle','ellipse','diamond','line','arrow'].includes(s.type)) || change.remove.some(x => typeof x !== 'string')) return;
       const room = await roomFor(id);
       room.queue = room.queue.then(async () => {
         const removed = new Set(change.remove);

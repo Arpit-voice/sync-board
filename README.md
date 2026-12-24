@@ -5,7 +5,8 @@ A collaborative whiteboard inspired by the 100xDevs Excalidraw project. Draw tog
 ## Features
 
 - Real-time room synchronization over Socket.IO, with reconnect and room isolation
-- Rectangle, diamond, ellipse, line, arrow and freehand drawing; select shapes to change stroke, fill and width
+- Rounded rectangles, diamonds, ellipses, lines, arrows, freehand drawing, editable text and an object eraser
+- Select shapes to change stroke, fill and width; double-click text to edit
 - Canvas colors and an optional grid, saved on each device, plus pan and zoom
 - Undo/redo, PNG and JSON export
 - Optional PostgreSQL storage for boards across server restarts

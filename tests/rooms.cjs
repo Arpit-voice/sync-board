@@ -1,0 +1,24 @@
+const assert = require('node:assert/strict');
+const { io } = require('socket.io-client');
+const url = process.env.TEST_URL || 'http://localhost:3000';
+const clients = [io(url), io(url), io(url)];
+const join = (socket, room) => new Promise(resolve => socket.emit('join', room, resolve));
+const ready = socket => new Promise((resolve, reject) => { socket.on('connect', resolve); socket.on('connect_error', reject); });
+const timeout = setTimeout(() => { console.error('Timed out'); process.exit(1); }, 10000);
+(async () => {
+  await Promise.all(clients.map(ready));
+  const id = `test-${Date.now()}-room`;
+  const [one, two, other] = await Promise.all([join(clients[0], id), join(clients[1], id), join(clients[2], `${id}-other`)]);
+  assert(one.ok && two.ok && other.ok);
+  let leaked = false;
+  clients[2].on('board', () => { leaked = true; });
+  const received = new Promise(resolve => clients[1].once('board', resolve));
+  const ack = await new Promise(resolve => clients[0].emit('change', { add: [{ id: 'shape-1', type: 'rectangle', x: 1, y: 2, w: 3, h: 4, color: '#fff' }], remove: [] }, resolve));
+  assert(ack.ok);
+  assert.equal((await received).length, 1);
+  assert.equal(leaked, false);
+  clients[1].disconnect().connect();
+  await ready(clients[1]);
+  assert.equal((await join(clients[1], id)).shapes.length, 1);
+  console.log('Room synchronization, isolation, and reconnect passed');
+})().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { clearTimeout(timeout); clients.forEach(c => c.close()); });
